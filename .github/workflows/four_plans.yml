@@ -1,0 +1,60 @@
+name: VV1 four-plan reproducibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - experiments/four_plans.py
+      - .github/workflows/four_plans.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify-four-plans:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify pilot agreement with original code
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "experiments")
+          from four_plans import simulate_pairwise_mean
+          observed = simulate_pairwise_mean(20261207, 6, 2)
+          assert abs(observed - 0.022916666666666686) < 1e-12, observed
+          PY
+      - name: Run all four plans
+        run: python experiments/four_plans.py --seed-start 0 --series 100 --out results/four_plans
+      - name: Check manuscript Table 2 (rounded to three decimals)
+        run: |
+          python - <<'PY'
+          import csv
+          with open("results/four_plans/four_plans_summary.csv", newline="", encoding="utf-8") as f:
+              rows = list(csv.DictReader(f))
+          expected = [
+              (6, 2, 36, 1.008, 1.051, (78, 9, 13)),
+              (6, 5, 90, 0.929, 0.681, (91, 4, 5)),
+              (60, 2, 360, 0.885, 0.325, (100, 0, 0)),
+              (60, 5, 900, 0.878, 0.236, (100, 0, 0)),
+          ]
+          assert len(rows) == 4
+          for row, (n, k, trajectories, avg, sd, signs) in zip(rows, expected):
+              assert (int(row["profiles"]), int(row["repeats"]), int(row["trajectories_per_series"])) == (n, k, trajectories)
+              assert abs(float(row["mean_pp"]) - avg) < 0.0005
+              assert abs(float(row["sample_std_pp"]) - sd) < 0.0005
+              assert tuple(int(row[x]) for x in ("positive", "zero", "negative")) == signs
+          PY
+      - name: Publish summary
+        run: |
+          cat results/four_plans/four_plans_summary.csv >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VV1-four-plans
+          path: results/four_plans/
+          if-no-files-found: error
+          retention-days: 30
